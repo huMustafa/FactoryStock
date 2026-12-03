@@ -19,7 +19,11 @@
                     class="px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500">
                 <option value="all">All Types</option>
                 {% for t in types %}
-                <option value="{{ t }}" {% if selected_type == t %}selected{% endif %}>{{ t }}</option>
+                {% set label = t %}
+                {% if t == 'DIRECT_USAGE' %}{% set label = 'Direct Usage' %}
+                {% elif t == 'AUDIT_ADD' %}{% set label = 'Audit Add' %}
+                {% elif t == 'AUDIT_REMOVE' %}{% set label = 'Audit Remove' %}{% endif %}
+                <option value="{{ t }}" {% if selected_type == t %}selected{% endif %}>{{ label }}</option>
                 {% endfor %}
             </select>
         </form>
@@ -51,8 +55,14 @@
                             <span class="px-3 py-1 text-xs font-semibold rounded-full bg-green-100 text-green-700">IN</span>
                             {% elif tx.transaction_type == 'OUT' %}
                             <span class="px-3 py-1 text-xs font-semibold rounded-full bg-red-100 text-red-700">OUT</span>
+                            {% elif tx.transaction_type == 'DIRECT_USAGE' %}
+                            <span class="px-3 py-1 text-xs font-semibold rounded-full bg-purple-100 text-purple-700">Direct Usage</span>
+                            {% elif tx.transaction_type == 'AUDIT_ADD' %}
+                            <span class="px-3 py-1 text-xs font-semibold rounded-full bg-blue-100 text-blue-700">Audit Add</span>
+                            {% elif tx.transaction_type == 'AUDIT_REMOVE' %}
+                            <span class="px-3 py-1 text-xs font-semibold rounded-full bg-red-100 text-red-700">Audit Remove</span>
                             {% else %}
-                            <span class="px-3 py-1 text-xs font-semibold rounded-full bg-yellow-100 text-yellow-700">RETURN</span>
+                            <span class="px-3 py-1 text-xs font-semibold rounded-full bg-yellow-100 text-yellow-700">{{ tx.transaction_type }}</span>
                             {% endif %}
                         </td>
                         <td class="px-6 py-4 text-sm text-gray-900">

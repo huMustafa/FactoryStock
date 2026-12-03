@@ -1,0 +1,98 @@
+{% extends "base.html" %}
+
+{% block title %}Zone Audit - FactoryStock{% endblock %}
+
+{% block content %}
+<div class="space-y-6">
+    <div>
+        <h1 class="text-3xl font-bold text-gray-900 flex items-center gap-3">
+            <i class="fas fa-clipboard-check text-blue-600"></i>
+            Zone Audit
+        </h1>
+        <p class="text-gray-600 mt-1">
+            Pick a warehouse zone and tick the pieces that physically exist.
+            Pieces still in the app but not ticked will be removed when you finish.
+        </p>
+    </div>
+
+    <div class="bg-white rounded-lg shadow overflow-hidden">
+        <table class="w-full">
+            <thead class="bg-gray-50 border-b border-gray-200">
+                <tr>
+                    <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Zone</th>
+                    <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Description</th>
+                    <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Status</th>
+                    <th class="px-6 py-3 text-right text-xs font-medium text-gray-500 uppercase">Records</th>
+                    <th class="px-6 py-3 text-right text-xs font-medium text-gray-500 uppercase">Started</th>
+                    <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Action</th>
+                </tr>
+            </thead>
+            <tbody class="divide-y divide-gray-200">
+                {% for zone in zones %}
+                <tr class="hover:bg-gray-50">
+                    <td class="px-6 py-4">
+                        <span class="px-2 py-1 text-xs font-semibold bg-gray-100 text-gray-700 rounded">{{ zone.code }}</span>
+                    </td>
+                    <td class="px-6 py-4 text-sm text-gray-700">{{ zone.description or '-' }}</td>
+                    <td class="px-6 py-4 text-sm">
+                        {% set st = zone_status[zone.code] %}
+                        {% if st.open_audit %}
+                        <span class="px-3 py-1 text-xs font-semibold rounded-full bg-yellow-100 text-yellow-700">
+                            Open (started {{ st.open_audit.started_at|format_date('%d/%m/%Y %H:%M') }})
+                        </span>
+                        {% elif st.latest_audit %}
+                        <span class="px-3 py-1 text-xs font-semibold rounded-full
+                            {% if st.latest_audit.status == 'finished' %}bg-green-100 text-green-700
+                            {% else %}bg-gray-100 text-gray-700{% endif %}">
+                            {{ st.latest_audit.status.title() }}
+                        </span>
+                        {% else %}
+                        <span class="text-sm text-gray-500">Never audited</span>
+                        {% endif %}
+                    </td>
+                    <td class="px-6 py-4 text-right text-sm">
+                        {% if st.open_audit %}{{ st.open_audit.total_records }}{% else %}-{% endif %}
+                    </td>
+                    <td class="px-6 py-4 text-sm text-gray-500">
+                        {% if st.open_audit %}{{ st.open_audit.started_at|format_date('%d/%m/%Y %H:%M') }}
+                        {% elif st.latest_audit %}{{ st.latest_audit.started_at|format_date('%d/%m/%Y %H:%M') }}
+                        {% else %}-{% endif %}
+                    </td>
+                    <td class="px-6 py-4">
+                        {% if st.open_audit %}
+                        <a href="{{ url_for('stock.zone_audit_session', zone_code=zone.code) }}"
+                           class="px-4 py-2 bg-blue-600 text-white text-sm rounded-lg hover:bg-blue-700 transition-colors inline-block">
+                            Continue audit
+                        </a>
+                        {% else %}
+                        <a href="{{ url_for('stock.zone_audit_session', zone_code=zone.code) }}"
+                           class="px-4 py-2 bg-green-600 text-white text-sm rounded-lg hover:bg-green-700 transition-colors inline-block">
+                            Start audit
+                        </a>
+                        {% endif %}
+                    </td>
+                </tr>
+                {% else %}
+                <tr>
+                    <td colspan="6" class="px-6 py-12 text-center text-gray-500">
+                        <i class="fas fa-inbox text-4xl mb-3 text-gray-300"></i>
+                        <p>No zones configured yet</p>
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+
+    <div class="flex gap-3">
+        <a href="{{ url_for('stock.zone_audit_history') }}"
+           class="px-4 py-2 border border-gray-300 rounded-lg text-gray-700 hover:bg-gray-50 text-sm font-medium transition-colors">
+            <i class="fas fa-history mr-2"></i>Audit history
+        </a>
+        <a href="{{ url_for('stock.stock_directory') }}"
+           class="px-4 py-2 border border-gray-300 rounded-lg text-gray-700 hover:bg-gray-50 text-sm font-medium transition-colors">
+            Back to stock directory
+        </a>
+    </div>
+</div>
+{% endblock %}

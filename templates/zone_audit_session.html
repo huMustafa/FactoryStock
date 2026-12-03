@@ -1,0 +1,451 @@
+{% extends "base.html" %}
+
+{% block title %}Zone Audit: {{ zone_code }} - FactoryStock{% endblock %}
+
+{% block content %}
+<div class="space-y-6">
+    <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+        <div>
+            <h1 class="text-3xl font-bold text-gray-900 flex items-center gap-3">
+                <i class="fas fa-clipboard-check text-blue-600"></i>
+                Zone Audit: {{ zone_code }}
+            </h1>
+            <p class="text-gray-600 mt-1">
+                Walk the zone and tick every piece that physically exists.
+                Ticks are saved immediately.
+            </p>
+        </div>
+
+        <div class="flex gap-3">
+            {% if audit.status == 'open' %}
+            <a href="{{ url_for('stock.zone_audit_review', zone_code=zone_code) }}"
+               class="flex-1 sm:flex-1 px-4 py-2 bg-blue-600 text-white rounded-lg text-sm font-medium text-center hover:bg-blue-700 transition-colors">
+                <i class="fas fa-clipboard-list mr-2"></i>Finish zone
+            </a>
+            <form method="POST" action="{{ url_for('stock.zone_audit_cancel', zone_code=zone_code) }}"
+                  onsubmit="return confirm('Cancel this audit? Items added during it will stay in stock.')">
+                <button type="submit"
+                        class="flex-1 sm:flex-1 px-4 py-2 border border-gray-300 rounded-lg text-sm font-medium text-gray-700 hover:bg-gray-50 transition-colors">
+                    Cancel audit
+                </button>
+            </form>
+            {% else %}
+            <a href="{{ url_for('stock.zone_audit_index') }}"
+               class="px-4 py-2 border border-gray-300 rounded-lg text-sm font-medium text-gray-700 hover:bg-gray-50 transition-colors">
+                Back to zones
+            </a>
+            {% endif %}
+        </div>
+    </div>
+
+    {% if audit.status != 'open' %}
+    <div class="bg-gray-100 border border-gray-300 rounded-lg p-4 text-sm text-gray-700">
+        <i class="fas fa-info-circle mr-2"></i>
+        This audit is <strong>{{ audit.status }}</strong> and can no longer be changed.
+    </div>
+    {% endif %}
+
+    <!-- Add a piece found physically but missing from the app -->
+    <div class="bg-white rounded-lg shadow overflow-hidden">
+        <div class="bg-gray-50 border-b border-gray-200 px-6 py-4 flex items-center gap-3">
+            <button onclick="toggleAddForm()" class="flex items-center gap-2 text-blue-600 hover:text-blue-800 font-medium text-sm">
+                <i class="fas fa-plus-circle"></i>
+                <span id="addFormLabel">Add item found in zone (not in app)</span>
+            </button>
+        </div>
+        <form id="addItemForm" method="POST"
+              action="{{ url_for('stock.zone_audit_add', zone_code=zone_code) }}"
+              class="p-6 space-y-6 hidden"
+              onsubmit="return validateAddForm()">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            <input type="hidden" name="zone" value="{{ zone_code }}">
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-6">
+                <div>
+                    <label class="block text-sm font-medium text-gray-700 mb-2">Item Type *</label>
+                    <select name="type" id="addType" required onchange="toggleAddDimensions()"
+                            class="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 font-mono text-sm">
+                        <option value="">Select type...</option>
+                        {% for value, label in [('roll','Roll'), ('sheet','Sheet'), ('bag','Bag')] %}
+                        <option value="{{ value }}">{{ label }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+                <div>
+                    <label class="block text-sm font-medium text-gray-700 mb-2">Material *</label>
+                    <select name="material" id="addMaterial" required
+                            class="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 font-mono text-sm">
+                        <option value="">Select material...</option>
+                        {% for mat in MATERIALS %}
+                        <option value="{{ mat }}">{{ mat }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-6">
+                <div id="addWidthField">
+                    <label class="block text-sm font-medium text-gray-700 mb-2">Width (inches) *</label>
+                    <input type="number" name="width" step="0.01" inputmode="numeric"
+                           class="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 font-mono text-sm">
+                </div>
+                <div id="addLengthField" class="hidden">
+                    <label class="block text-sm font-medium text-gray-700 mb-2">Length (inches) *</label>
+                    <input type="number" name="length" step="0.01" inputmode="numeric"
+                           class="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 font-mono text-sm">
+                </div>
+                <div>
+                    <label class="block text-sm font-medium text-gray-700 mb-2">Micron *</label>
+                    <input type="text" name="micron" id="addMicron" placeholder="60 or 60/120" required
+                           class="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 font-mono text-sm">
+                </div>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-6">
+                <div>
+                    <label class="block text-sm font-medium text-gray-700 mb-2">Total Weight (kg) *</label>
+                    <input type="number" name="weight" step="0.01" inputmode="numeric" required
+                           class="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 font-mono text-sm">
+                </div>
+                <div class="flex items-end gap-3">
+                    <label class="flex items-center gap-2 cursor-pointer text-sm font-medium text-gray-700">
+                        <input type="checkbox" name="printed" id="addPrinted" class="h-4 w-4 text-blue-600 rounded focus:ring-blue-500">
+                        Printed item
+                    </label>
+                </div>
+            </div>
+
+            <div id="addPrintedFields" class="space-y-4 hidden pl-8 border-l-4 border-blue-200">
+                <div>
+                    <label class="block text-sm font-medium text-gray-700 mb-2">Print Details</label>
+                    <input type="text" name="print_details" placeholder="e.g., Logo + Product Name"
+                           class="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 font-mono text-sm">
+                </div>
+                <div>
+                    <label class="block text-sm font-medium text-gray-700 mb-2">Buyer Name</label>
+                    <input type="text" name="buyer" placeholder="e.g., IKEA, Walmart"
+                           class="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 font-mono text-sm">
+                </div>
+            </div>
+
+            <div id="addBagFields" class="hidden space-y-4">
+                <h4 class="text-lg font-semibold text-gray-800 border-b pb-2">Bag Specifications</h4>
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-6">
+                    <div>
+                        <label class="block text-sm font-medium text-gray-700 mb-2">Gusset (inches)</label>
+                        <input type="number" name="gusset" step="0.01" inputmode="numeric"
+                               class="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 font-mono text-sm">
+                    </div>
+                    <div>
+                        <label class="block text-sm font-medium text-gray-700 mb-2">Flap (inches)</label>
+                        <input type="number" name="flap" step="0.01" inputmode="numeric"
+                               class="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 font-mono text-sm">
+                    </div>
+                </div>
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-6">
+                    <div>
+                        <label class="block text-sm font-medium text-gray-700 mb-2">Brand Name</label>
+                        <input type="text" name="brand_name" placeholder="e.g., Custom Brand"
+                               class="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 font-mono text-sm">
+                    </div>
+                    <div>
+                        <label class="block text-sm font-medium text-gray-700 mb-2">Handle Type</label>
+                        <select name="handle_type"
+                                class="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 font-mono text-sm">
+                            <option value="">Select handle...</option>
+                            <option value="D-cut">D-cut Handle</option>
+                            <option value="Loop">Loop Handle</option>
+                            <option value="None">No Handle</option>
+                        </select>
+                    </div>
+                </div>
+            </div>
+
+            <div id="addRollFields" class="hidden space-y-4">
+                <h4 class="text-lg font-semibold text-gray-800 border-b pb-2">Roll Specifications</h4>
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-6">
+                    <div>
+                        <label class="flex items-center gap-2 cursor-pointer text-sm font-medium text-gray-700">
+                            <input type="checkbox" name="has_gusset" id="addGussetToggle" class="h-4 w-4 text-blue-600 rounded focus:ring-blue-500">
+                            Has Gusset
+                        </label>
+                    </div>
+                    <div>
+                        <label class="block text-sm font-medium text-gray-700 mb-2">Color</label>
+                        <input type="text" name="color" placeholder="e.g., Blue"
+                               class="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 font-mono text-sm">
+                    </div>
+                </div>
+                <div id="addGussetFields" class="hidden space-y-4 pl-8 border-l-4 border-blue-200">
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-6">
+                        <div>
+                            <label class="block text-sm font-medium text-gray-700 mb-2">Gusset Type</label>
+                            <select name="gusset_type"
+                                    class="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 font-mono text-sm">
+                                <option value="">Select gusset type...</option>
+                                <option value="1-side">1-Side Gusset</option>
+                                <option value="2-side">2-Side Gusset</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label class="block text-sm font-medium text-gray-700 mb-2">Gusset Length (inches)</label>
+                            <input type="number" name="gusset_length" step="0.01" inputmode="numeric"
+                                   class="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 font-mono text-sm">
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <p class="text-xs text-gray-500">Quantity is always 1 piece per entry. Bags: you can enter cm and the app converts to inches.</p>
+
+            <div class="flex gap-3 pt-4 border-t">
+                <button type="submit"
+                        class="flex-1 bg-green-600 text-white py-3 px-6 rounded-lg font-medium hover:bg-green-700 transition-colors">
+                    <i class="fas fa-save mr-2"></i>Add item
+                </button>
+                <button type="button" onclick="toggleAddForm()"
+                        class="px-6 py-3 border border-gray-300 rounded-lg font-medium text-gray-700 hover:bg-gray-50 transition-colors">
+                    Cancel
+                </button>
+            </div>
+        </form>
+
+        <div id="addError" class="hidden p-3 bg-red-50 border border-red-200 rounded-lg text-red-700 text-sm m-6"></div>
+    </div>
+
+    <!-- Audit list -->
+    <div class="bg-white rounded-lg shadow overflow-hidden">
+        <div class="px-6 py-4 border-b border-gray-200 flex items-center gap-4">
+            <label class="block text-sm font-medium text-gray-700 mb-0 flex items-center gap-2">
+                <input type="checkbox" id="selectAllAudit" class="h-4 w-4 text-blue-600 rounded focus:ring-blue-500">
+                <span>Tick all visible</span>
+            </label>
+            <div class="ml-auto flex items-center gap-2">
+                <span class="text-xs font-medium text-gray-500">Search:</span>
+                <input type="text" id="auditSearch" placeholder="Search item name..."
+                       class="px-3 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500 text-sm w-64">
+            </div>
+        </div>
+
+        <div id="tickError" class="p-4 bg-red-50 border border-red-200 rounded-lg text-red-700 text-sm hidden">
+            <i class="fas fa-exclamation-circle mr-2"></i>
+            <span id="tickErrorText"></span>
+        </div>
+
+        <div class="overflow-x-auto">
+            <table class="w-full">
+                <thead class="bg-gray-50 border-b border-gray-200">
+                    <tr>
+                        <th class="px-6 py-3 text-center text-xs font-medium text-gray-500 uppercase w-12">Found</th>
+                        <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Item</th>
+                        <th class="px-6 py-3 text-right text-xs font-medium text-gray-500 uppercase">Weight (kg)</th>
+                        <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Received</th>
+                        <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Zone</th>
+                        <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Status</th>
+                    </tr>
+                </thead>
+                <tbody class="divide-y divide-gray-200">
+                    {% for entry in entries %}
+                    <tr class="hover:bg-gray-50 audit-row" data-entry-id="{{ entry.id }}"
+                        data-item-name="{{ entry.item_name | e }}">
+                        <td class="px-6 py-4 text-center">
+                            <input type="checkbox" class="audit-checkbox h-5 w-5 text-blue-600 rounded focus:ring-blue-500"
+                                   {% if entry.checked %}checked{% endif %}
+                                   data-entry-id="{{ entry.id }}"
+                                   {% if audit.status != 'open' %}disabled{% endif %}>
+                        </td>
+                        <td class="px-6 py-4 text-sm font-medium text-gray-900">{{ entry.item_name }}</td>
+                        <td class="px-6 py-4 text-right text-sm">{{ "%.2f"|format(entry.quantity_kg) }}</td>
+                        <td class="px-6 py-4 text-sm text-gray-500">{{ entry.date_received|format_date if entry.date_received else '-' }}</td>
+                        <td class="px-6 py-4 text-sm">
+                            <span class="px-2 py-1 text-xs font-semibold bg-gray-100 text-gray-700 rounded">{{ entry.zone_code }}</span>
+                        </td>
+                        <td class="px-6 py-4 text-sm">
+                            {% if entry.checked %}
+                            <span class="px-3 py-1 text-xs font-semibold rounded-full
+                                {% if entry.result == 'VERIFIED' %}bg-green-100 text-green-700
+                                {% elif entry.result == 'ADDED' %}bg-blue-100 text-blue-700
+                                {% elif entry.result == 'REMOVED' %}bg-red-100 text-red-700
+                                {% else %}bg-gray-100 text-gray-700{% endif %}">
+                                {{ entry.result }}
+                            </span>
+                            {% else %}
+                            <span class="px-3 py-1 text-xs font-semibold rounded-full bg-gray-100 text-gray-700">Pending</span>
+                            {% endif %}
+                        </td>
+                    </tr>
+                    {% else %}
+                    <tr>
+                        <td colspan="6" class="px-6 py-12 text-center text-gray-500">
+                            <i class="fas fa-inbox text-4xl mb-3 text-gray-300"></i>
+                            <p>No stock records in zone {{ zone_code }}</p>
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        <div class="px-6 py-4 text-sm text-gray-600 border-t border-gray-200">
+            Total entries: {{ entries|length }} &nbsp;|&nbsp;
+            Ticked: {{ entries|selectattr('checked')|list|length }}
+        </div>
+    </div>
+</div>
+
+<script>
+const zoneCode = "{{ zone_code }}";
+const auditStatus = "{{ audit.status }}";
+const csrfToken = document.querySelector('meta[name="csrf-token"]').content;
+
+let selectAllState = false;
+
+document.addEventListener('DOMContentLoaded', function() {
+    // Tick / untick a single entry (saved immediately via AJAX)
+    document.querySelectorAll('.audit-checkbox').forEach(function(cb) {
+        cb.addEventListener('change', function() {
+            const entryId = this.dataset.entryId;
+            const wasChecked = !this.checked; // state before toggle
+            tickEntry(entryId, this.checked, this);
+        });
+    });
+
+    // Select / clear all visible
+    document.getElementById('selectAllAudit').addEventListener('change', function() {
+        selectAllState = this.checked;
+        const boxes = document.querySelectorAll('.audit-checkbox:not(:disabled)');
+        let failed = false;
+        boxes.forEach(function(cb) {
+            if (cb.checked !== selectAllState) {
+                const entryId = cb.dataset.entryId;
+                if (!tickEntry(entryId, selectAllState, cb)) failed = true;
+            }
+        });
+        if (failed) this.checked = !selectAllState;
+    });
+
+    // Client-side search filter
+    document.getElementById('auditSearch').addEventListener('input', function() {
+        const term = this.value.toLowerCase();
+        document.querySelectorAll('.audit-row').forEach(function(row) {
+            const name = row.dataset.itemName.toLowerCase();
+            row.style.display = name.includes(term) ? '' : 'none';
+        });
+    });
+});
+
+function toggleAddForm() {
+    const form = document.getElementById('addItemForm');
+    const label = document.getElementById('addFormLabel');
+    const hidden = form.classList.contains('hidden');
+    if (hidden) {
+        form.classList.remove('hidden');
+        label.textContent = 'Hide add item form';
+    } else {
+        form.classList.add('hidden');
+        label.textContent = 'Add item found in zone (not in app)';
+        document.getElementById('addError').classList.add('hidden');
+    }
+}
+
+function toggleAddDimensions() {
+    const type = document.getElementById('addType').value;
+    document.getElementById('addWidthField').style.display = type ? 'block' : 'none';
+    document.getElementById('addLengthField').style.display = type === 'bag' ? 'block' : 'none';
+    document.getElementById('addBagFields').style.display = type === 'bag' ? 'block' : 'none';
+    document.getElementById('addRollFields').style.display = type === 'roll' ? 'block' : 'none';
+}
+
+function showAddError(message) {
+    const box = document.getElementById('addError');
+    box.textContent = message;
+    box.classList.remove('hidden');
+}
+
+function validateAddForm() {
+    const type = document.getElementById('addType').value;
+    const material = document.getElementById('addMaterial').value;
+    const widthInput = document.querySelector('input[name="width"]');
+    const micronInput = document.getElementById('addMicron');
+    const weightInput = document.querySelector('input[name="weight"]');
+
+    document.getElementById('addError').classList.add('hidden');
+
+    if (!type || !material) {
+        showAddError('Please select item type and material.');
+        return false;
+    }
+    if ((type === 'roll' || type === 'sheet') && (!widthInput.value || parseFloat(widthInput.value) <= 0)) {
+        showAddError('Width is required for rolls and sheets.');
+        return false;
+    }
+    if (type === 'bag') {
+        const lengthInput = document.querySelector('input[name="length"]');
+        if (!lengthInput.value || parseFloat(lengthInput.value) <= 0) {
+            showAddError('Length is required for bags.');
+            return false;
+        }
+        if (!widthInput.value || parseFloat(widthInput.value) <= 0) {
+            showAddError('Width is required for bags.');
+            return false;
+        }
+    }
+    if (!micronInput.value.trim()) {
+        showAddError('Micron is required.');
+        return false;
+    }
+    if (!weightInput.value || parseFloat(weightInput.value) <= 0) {
+        showAddError('Weight is required.');
+        return false;
+    }
+    return true;
+}
+
+async function tickEntry(entryId, checked, checkbox) {
+    const response = await fetch('/stock/zone-audit/zone/' + zoneCode + '/tick', {
+        method: 'POST',
+        headers: {
+            'Content-Type': 'application/json',
+            'X-CSRFToken': csrfToken,
+        },
+        body: JSON.stringify({ entry_id: entryId, checked: checked }),
+    });
+
+    if (!response.ok) {
+        const errorData = await response.json().catch(() => ({ error: 'Save failed' }));
+        showTickError(errorData.error || 'Save failed');
+        checkbox.checked = !checked; // revert
+        return false;
+    }
+
+    hideTickError();
+    const data = await response.json();
+    updateStatusBadge(checkbox, data.result);
+    return true;
+}
+
+function showTickError(message) {
+    const box = document.getElementById('tickError');
+    document.getElementById('tickErrorText').textContent = message;
+    box.classList.remove('hidden');
+}
+
+function hideTickError() {
+    document.getElementById('tickError').classList.add('hidden');
+}
+
+function updateStatusBadge(checkbox, result) {
+    const row = checkbox.closest('tr');
+    if (!row) return;
+    const badge = row.querySelector('td:last-child span');
+    if (!badge) return;
+    let classes = 'px-3 py-1 text-xs font-semibold rounded-full';
+    let label = result;
+    if (result === 'VERIFIED') { classes += ' bg-green-100 text-green-700'; label = 'Verified'; }
+    else if (result === 'ADDED') { classes += ' bg-blue-100 text-blue-700'; label = 'Added'; }
+    else if (result === 'REMOVED') { classes += ' bg-red-100 text-red-700'; label = 'Removed'; }
+    else { classes += ' bg-gray-100 text-gray-700'; label = 'Pending'; }
+    badge.className = classes;
+    badge.textContent = label;
+}
+</script>
+{% endblock %}

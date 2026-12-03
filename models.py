@@ -250,3 +250,48 @@ class SecurityEvent(db.Model):
     created_at = db.Column(db.DateTime(timezone=True), default=datetime.utcnow)
     
     user = db.relationship('User', backref='security_events')
+
+
+class ZoneAudit(db.Model):
+    """Owner zone-wise stock audit. One open audit per zone."""
+    __tablename__ = 'zone_audits'
+
+    id = db.Column(db.Integer, primary_key=True)
+    zone_code = db.Column(db.String(10), db.ForeignKey('zones.code'), nullable=False, index=True)
+    status = db.Column(db.String(20), nullable=False, default='open', index=True)  # open, finished, cancelled
+    started_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+    finished_at = db.Column(db.DateTime, nullable=True)
+    owner_id = db.Column(db.Integer, db.ForeignKey('users.id'), nullable=False)
+
+    total_records = db.Column(db.Integer, nullable=False, default=0)
+    verified_count = db.Column(db.Integer, nullable=False, default=0)
+    removed_count = db.Column(db.Integer, nullable=False, default=0)
+    added_count = db.Column(db.Integer, nullable=False, default=0)
+    already_out_count = db.Column(db.Integer, nullable=False, default=0)
+    verified_kg = db.Column(db.Numeric(precision=10, scale=2), nullable=False, default=0)
+    removed_kg = db.Column(db.Numeric(precision=10, scale=2), nullable=False, default=0)
+    added_kg = db.Column(db.Numeric(precision=10, scale=2), nullable=False, default=0)
+
+    notes = db.Column(db.Text, nullable=True)
+
+    owner = db.relationship('User', backref='zone_audits')
+    zone = db.relationship('Zone', backref='zone_audits')
+    entries = db.relationship('ZoneAuditEntry', backref='audit', cascade='all, delete-orphan', order_by='ZoneAuditEntry.id')
+
+
+class ZoneAuditEntry(db.Model):
+    """Snapshot of one stock record within a zone audit."""
+    __tablename__ = 'zone_audit_entries'
+
+    id = db.Column(db.Integer, primary_key=True)
+    audit_id = db.Column(db.Integer, db.ForeignKey('zone_audits.id'), nullable=False, index=True)
+    stock_id = db.Column(db.Integer, db.ForeignKey('stock.id'), nullable=True, index=True)
+    item_name = db.Column(db.String(200), nullable=False)
+    quantity_kg = db.Column(db.Numeric(precision=10, scale=2), nullable=False)
+    date_received = db.Column(db.Date, nullable=True)
+    zone_code = db.Column(db.String(10), nullable=False)
+    checked = db.Column(db.Boolean, nullable=False, default=False)
+    result = db.Column(db.String(20), nullable=False, default='PENDING')  # PENDING, VERIFIED, REMOVED, ALREADY_OUT, ADDED
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.utcnow)
+
+    stock = db.relationship('Stock')

@@ -1,43 +1,26 @@
 from flask import Blueprint, render_template, request, redirect, url_for, flash, jsonify
 from flask_login import login_required, current_user
 from flask import current_app
-from models import db, Item, Stock, Transaction, Zone, User
+from models import db, Item, Stock, Transaction, Zone, User, ZoneAudit, ZoneAuditEntry
 from datetime import datetime
 from sqlalchemy import or_, func
 import re
 from constants import MATERIALS, ITEM_TYPES
+from validators import sanitize_input, validate_float, validate_int, validate_micron, validate_stock_in_constraints
+from audit_service import (
+    start_or_resume_audit,
+    get_audit,
+    list_audits,
+    list_zone_audits,
+    tick_entry,
+    add_found_item,
+    review_data,
+    finish_audit,
+    cancel_audit,
+    AuditError,
+)
 
 stock_bp = Blueprint("stock", __name__)
-
-
-def sanitize_input(text, max_length=200):
-    """Sanitize user input to prevent XSS"""
-    if not text:
-        return ""
-    # XSS prevention handled by Jinja2 auto-escaping in templates.
-    return text[:max_length]
-
-
-def validate_float(value, min_val=0, max_val=1000000):
-    """Validate and convert to float"""
-    try:
-        val = float(value)
-        if val < min_val or val > max_val:
-            return None
-        return val
-    except (ValueError, TypeError):
-        return None
-
-
-def validate_int(value, min_val=0, max_val=1000000):
-    """Validate and convert to int"""
-    try:
-        val = int(value)
-        if val < min_val or val > max_val:
-            return None
-        return val
-    except (ValueError, TypeError):
-        return None
 
 
 @stock_bp.route("/")
@@ -468,59 +451,6 @@ def direct_usage():
     )
 
 
-def validate_micron(micron_label, item_type):
-    """Validate micron format based on item type"""
-    import re
-
-    if item_type == "sheet":
-        # Sheet: single integer >= 10, no slash
-        if "/" in micron_label:
-            return 'Sheet micron must be a single integer (no "/")'
-        if not re.match(r"^\d+$", micron_label):
-            return "Sheet micron must be a single integer"
-        value = int(micron_label)
-        if value < 10:
-            return "Sheet micron must be at least 10"
-
-    elif item_type == "roll":
-        # Roll: format x/y, both >= 10, y = 2*x
-        if "/" not in micron_label:
-            return "Roll micron must be in format x/y (e.g., 40/80)"
-        parts = micron_label.split("/")
-        if len(parts) != 2:
-            return "Roll micron must be in format x/y (e.g., 40/80)"
-        if not re.match(r"^\d+$", parts[0]) or not re.match(r"^\d+$", parts[1]):
-            return "Roll micron values must be integers"
-        x = int(parts[0])
-        y = int(parts[1])
-        if x < 10 or y < 10:
-            return "Both micron values must be at least 10"
-        if y != 2 * x:
-            return "Second value must be exactly double the first (e.g., 40/80)"
-
-    elif item_type == "bag":
-        # Bag: single integer > 0
-        if "/" in micron_label:
-            return "Bag micron must be a single integer"
-        if not re.match(r"^\d+$", micron_label):
-            return "Bag micron must be a single integer"
-        value = int(micron_label)
-        if value <= 0:
-            return "Bag micron must be greater than 0"
-
-    return None
-
-
-def validate_stock_in_constraints(item_type, width, weight):
-    """Validate width and weight constraints for roll and sheet"""
-    if item_type in ["roll", "sheet"]:
-        if width is not None and width > 150:
-            return "Width cannot exceed 150 inches for rolls and sheets"
-        if weight is not None and weight > 60:
-            return "Weight per piece cannot exceed 60 kg for rolls and sheets"
-    return None
-
-
 @stock_bp.route("/audit")
 @login_required
 def audit_log():
@@ -537,7 +467,7 @@ def audit_log():
         query = query.filter(Transaction.transaction_type == trans_type)
 
     transactions = query.order_by(Transaction.executed_at.desc()).all()
-    types = ["IN", "OUT", "RETURN"]
+    types = ["IN", "OUT", "RETURN", "DIRECT_USAGE", "AUDIT_ADD", "AUDIT_REMOVE"]
 
     return render_template(
         "audit_log.html",
@@ -545,6 +475,270 @@ def audit_log():
         types=types,
         selected_type=trans_type,
     )
+
+
+def _owner_required():
+    if current_user.role != "owner":
+        flash("Only the owner can access this page.", "error")
+        return redirect(url_for("stock.stock_directory"))
+    return None
+
+
+# ---------------- Zone-wise stock audit (owner only) ----------------
+
+
+@stock_bp.route("/zone-audit")
+@login_required
+def zone_audit_index():
+    blocked = _owner_required()
+    if blocked:
+        return blocked
+
+    zones = Zone.query.order_by(Zone.code).all()
+    zone_status = {}
+    for zone in zones:
+        audit = (
+            ZoneAudit.query.filter_by(zone_code=zone.code, status="open")
+            .order_by(ZoneAudit.started_at.desc())
+            .first()
+        )
+        latest = (
+            ZoneAudit.query.filter_by(zone_code=zone.code)
+            .order_by(ZoneAudit.started_at.desc())
+            .first()
+        )
+        zone_status[zone.code] = {
+            "open_audit": audit,
+            "latest_audit": latest,
+        }
+
+    return render_template(
+        "zone_audit_index.html",
+        zones=zones,
+        zone_status=zone_status,
+    )
+
+
+@stock_bp.route("/zone-audit/history")
+@login_required
+def zone_audit_history():
+    blocked = _owner_required()
+    if blocked:
+        return blocked
+
+    audits = list_audits()
+    return render_template("zone_audit_history.html", audits=audits)
+
+
+@stock_bp.route("/zone-audit/<int:audit_id>")
+@login_required
+def zone_audit_detail(audit_id):
+    blocked = _owner_required()
+    if blocked:
+        return blocked
+
+    audit = get_audit(audit_id)
+    if audit is None:
+        flash("Audit not found.", "error")
+        return redirect(url_for("stock.zone_audit_history"))
+
+    entries = (
+        ZoneAuditEntry.query.filter_by(audit_id=audit.id)
+        .order_by(ZoneAuditEntry.id.asc())
+        .all()
+    )
+    return render_template("zone_audit_detail.html", audit=audit, entries=entries)
+
+
+@stock_bp.route("/zone-audit/zone/<zone_code>")
+@login_required
+def zone_audit_session(zone_code):
+    blocked = _owner_required()
+    if blocked:
+        return blocked
+
+    if not Zone.query.get(zone_code):
+        flash("Unknown zone.", "error")
+        return redirect(url_for("stock.zone_audit_index"))
+
+    audit = start_or_resume_audit(zone_code, current_user.id)
+    entries = (
+        ZoneAuditEntry.query.filter_by(audit_id=audit.id)
+        .order_by(ZoneAuditEntry.id.asc())
+        .all()
+    )
+
+    return render_template(
+        "zone_audit_session.html",
+        audit=audit,
+        entries=entries,
+        zone_code=zone_code,
+        materials=MATERIALS,
+    )
+
+
+@stock_bp.route("/zone-audit/zone/<zone_code>/tick", methods=["POST"])
+@login_required
+def zone_audit_tick(zone_code):
+    blocked = _owner_required()
+    if blocked:
+        return blocked
+
+    audit = (
+        ZoneAudit.query.filter_by(zone_code=zone_code, status="open")
+        .order_by(ZoneAudit.started_at.desc())
+        .first()
+    )
+    if audit is None:
+        return jsonify({"ok": False, "error": "No open audit for this zone"}), 404
+
+    try:
+        data = request.get_json(force=True) or {}
+        entry_id = int(data.get("entry_id"))
+        checked = bool(data.get("checked"))
+    except (TypeError, ValueError):
+        return jsonify({"ok": False, "error": "Invalid request"}), 400
+
+    try:
+        entry = tick_entry(audit.id, entry_id, checked, current_user.id)
+    except AuditError as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 400
+    except Exception:
+        db.session.rollback()
+        return jsonify({"ok": False, "error": "Save failed"}), 500
+
+    return jsonify(
+        {
+            "ok": True,
+            "entry_id": entry.id,
+            "checked": entry.checked,
+            "result": entry.result,
+        }
+    )
+
+
+@stock_bp.route("/zone-audit/zone/<zone_code>/add", methods=["POST"])
+@login_required
+def zone_audit_add(zone_code):
+    blocked = _owner_required()
+    if blocked:
+        return blocked
+
+    audit = (
+        ZoneAudit.query.filter_by(zone_code=zone_code, status="open")
+        .order_by(ZoneAudit.started_at.desc())
+        .first()
+    )
+    if audit is None:
+        flash("No open audit for this zone.", "error")
+        return redirect(url_for("stock.zone_audit_index"))
+
+    try:
+        add_found_item(audit.id, request.form, current_user.id)
+        flash("Item added and marked as found.", "success")
+    except AuditError as exc:
+        flash(str(exc), "error")
+    except Exception:
+        db.session.rollback()
+        flash("Could not add the item. Please try again.", "error")
+
+    return redirect(url_for("stock.zone_audit_session", zone_code=zone_code))
+
+
+@stock_bp.route("/zone-audit/zone/<zone_code>/review")
+@login_required
+def zone_audit_review(zone_code):
+    blocked = _owner_required()
+    if blocked:
+        return blocked
+
+    audit = (
+        ZoneAudit.query.filter_by(zone_code=zone_code, status="open")
+        .order_by(ZoneAudit.started_at.desc())
+        .first()
+    )
+    if audit is None:
+        flash("No open audit for this zone.", "error")
+        return redirect(url_for("stock.zone_audit_index"))
+
+    data = review_data(audit.id)
+    return render_template("zone_audit_review.html", **data, zone_code=zone_code)
+
+
+@stock_bp.route("/zone-audit/zone/<zone_code>/finish", methods=["POST"])
+@login_required
+def zone_audit_finish(zone_code):
+    blocked = _owner_required()
+    if blocked:
+        return blocked
+
+    audit = (
+        ZoneAudit.query.filter_by(zone_code=zone_code, status="open")
+        .order_by(ZoneAudit.started_at.desc())
+        .first()
+    )
+    if audit is None:
+        flash("No open audit for this zone.", "error")
+        return redirect(url_for("stock.zone_audit_index"))
+
+    try:
+        summary = finish_audit(audit.id, current_user.id)
+    except AuditError as exc:
+        flash(str(exc), "error")
+        return redirect(url_for("stock.zone_audit_session", zone_code=zone_code))
+
+    db.session.commit()
+    current_app.log_audit(
+        "zone_audits",
+        audit.id,
+        "UPDATE",
+        {"status": "open"},
+        {"status": "finished", "removed": summary["removed_count"]},
+    )
+    db.session.commit()
+
+    flash(
+        f"Zone audit finished. Removed {summary['removed_count']} wrong entry(-ies) "
+        f"({summary['removed_kg']:.2f} kg); {summary['already_out_count']} record(s) were already out.",
+        "success",
+    )
+    return redirect(url_for("stock.zone_audit_index"))
+
+
+@stock_bp.route("/zone-audit/zone/<zone_code>/cancel", methods=["POST"])
+@login_required
+def zone_audit_cancel(zone_code):
+    blocked = _owner_required()
+    if blocked:
+        return blocked
+
+    audit = (
+        ZoneAudit.query.filter_by(zone_code=zone_code, status="open")
+        .order_by(ZoneAudit.started_at.desc())
+        .first()
+    )
+    if audit is None:
+        flash("No open audit for this zone.", "error")
+        return redirect(url_for("stock.zone_audit_index"))
+
+    try:
+        cancel_audit(audit.id, current_user.id)
+    except AuditError as exc:
+        flash(str(exc), "error")
+        return redirect(url_for("stock.zone_audit_session", zone_code=zone_code))
+
+    db.session.commit()
+    current_app.log_audit(
+        "zone_audits",
+        audit.id,
+        "UPDATE",
+        {"status": "open"},
+        {"status": "cancelled"},
+    )
+    db.session.commit()
+
+    flash("Audit cancelled. No stock was changed.", "info")
+    return redirect(url_for("stock.zone_audit_index"))
 
 
 # Merged Usage Report

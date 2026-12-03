@@ -12,7 +12,7 @@ from zoneinfo import ZoneInfo
 from models import db, User, AuditLog
 from auth import auth_bp
 from stock import stock_bp
-from requests import requests_bp
+from stock_requests import requests_bp
 from settings import settings_bp
 from functools import wraps
 from flask_migrate import Migrate

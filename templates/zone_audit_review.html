@@ -1,0 +1,134 @@
+{% extends "base.html" %}
+
+{% block title %}Finish Zone Audit - {{ zone_code }} - FactoryStock{% endblock %}
+
+{% block content %}
+<div class="space-y-6">
+    <div>
+        <h1 class="text-3xl font-bold text-gray-900 flex items-center gap-3">
+            <i class="fas fa-clipboard-list text-blue-600"></i>
+            Review before finishing
+        </h1>
+        <p class="text-gray-600 mt-1">
+            Zone <strong>{{ zone_code }}</strong>. Ticked pieces are verified and stay in stock.
+            Every piece below is still in the app but was NOT ticked — it will be stocked out as "wrong entry"
+            when you confirm.
+        </p>
+    </div>
+
+    {% if changed_during_audit %}
+    <div class="bg-yellow-50 border border-yellow-200 rounded-lg p-4">
+        <p class="text-sm text-yellow-800">
+            <i class="fas fa-clock mr-2"></i>
+            New stock was added to this zone after the audit started. Those records will <strong>not</strong> be touched.
+        </p>
+    </div>
+    {% endif %}
+
+    {% if already_out_count %}
+    <div class="bg-yellow-100 border border-yellow-300 rounded-lg p-4">
+        <p class="text-sm text-yellow-800">
+            <i class="fas fa-exclamation-triangle mr-2"></i>
+            {{ already_out_count }} record(s) were already stocked out by someone else and will not be removed again.
+        </p>
+    </div>
+    {% endif %}
+
+    <!-- Totals -->
+    <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-6">
+        <div class="bg-white rounded-lg shadow p-4 border-l-4 border-green-600">
+            <p class="text-sm text-gray-500">Verified (ticked)</p>
+            <p class="text-2xl font-bold text-gray-900">{{ verified_count }} pcs</p>
+            <p class="text-sm text-gray-500">{{ "%.2f"|format(verified_kg) }} kg</p>
+        </div>
+        <div class="bg-white rounded-lg shadow p-4 border-l-4 border-red-600">
+            <p class="text-sm text-gray-500">To be removed (wrong entries)</p>
+            <p class="text-2xl font-bold text-gray-900">{{ pending_count }} pcs</p>
+            <p class="text-sm text-gray-500">{{ "%.2f"|format(pending_kg) }} kg</p>
+        </div>
+    </div>
+
+    {% if pending_count == 0 %}
+    <div class="bg-green-50 border border-green-200 rounded-lg p-4 text-sm text-green-800">
+        <i class="fas fa-check-circle mr-2"></i>
+        Everything in the app was found physically. Nothing to remove.
+    </div>
+    {% endif %}
+
+    <!-- Unticked records still in stock -->
+    {% if entries_to_review %}
+    <div class="bg-white rounded-lg shadow overflow-hidden">
+        <table class="w-full">
+            <thead class="bg-gray-50 border-b border-gray-200">
+                <tr>
+                    <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Item</th>
+                    <th class="px-6 py-3 text-right text-xs font-medium text-gray-500 uppercase">Weight (kg)</th>
+                    <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Received</th>
+                    <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Zone</th>
+                </tr>
+            </thead>
+            <tbody class="divide-y divide-gray-200">
+                {% for entry in entries_to_review %}
+                <tr class="hover:bg-gray-50">
+                    <td class="px-6 py-4 text-sm font-medium text-gray-900">{{ entry.item_name }}</td>
+                    <td class="px-6 py-4 text-right text-sm">{{ "%.2f"|format(entry.quantity_kg) }}</td>
+                    <td class="px-6 py-4 text-sm text-gray-500">{{ entry.date_received|format_date if entry.date_received else '-' }}</td>
+                    <td class="px-6 py-4 text-sm">
+                        <span class="px-2 py-1 text-xs font-semibold bg-gray-100 text-gray-700 rounded">{{ entry.zone_code }}</span>
+                    </td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% endif %}
+
+    {% if already_out %}
+    <div class="bg-white rounded-lg shadow overflow-hidden mt-6">
+        <div class="bg-gray-50 border-b border-gray-200 px-6 py-3 text-xs font-semibold uppercase text-gray-500">
+            Already stocked out (not touched)
+        </div>
+        <table class="w-full">
+            <tbody class="divide-y divide-gray-200">
+                {% for entry in already_out %}
+                <tr class="hover:bg-gray-50">
+                    <td class="px-6 py-4 text-sm">{{ entry.item_name }}</td>
+                    <td class="px-6 py-4 text-right text-sm text-gray-500">{{ "%.2f"|format(entry.quantity_kg) }}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+    {% endif %}
+
+    {% if pending_count > 0 and audit.status == 'open' %}
+    <form method="POST" action="{{ url_for('stock.zone_audit_finish', zone_code=zone_code) }}"
+          onsubmit="return confirm('Confirm finish? This will stock out {{ pending_count }} record(s) as wrong entries and cannot be undone.')">
+        <div class="flex gap-3">
+            <button type="submit"
+                    class="flex-1 bg-red-600 text-white py-3 px-6 rounded-lg font-medium hover:bg-red-700 transition-colors">
+                <i class="fas fa-trash mr-2"></i>Confirm and finish zone audit
+            </button>
+            <a href="{{ url_for('stock.zone_audit_session', zone_code=zone_code) }}"
+               class="px-6 py-3 border border-gray-300 rounded-lg font-medium text-gray-700 hover:bg-gray-50 transition-colors">
+                Back to audit
+            </a>
+        </div>
+    </form>
+    {% endif %}
+
+    <div class="mt-6 flex gap-3">
+        <form method="POST" action="{{ url_for('stock.zone_audit_cancel', zone_code=zone_code) }}"
+              onsubmit="return confirm('Cancel the audit? No stock will be changed. Items added during the audit stay in stock.')">
+            <button type="submit"
+                    class="px-6 py-3 border border-gray-300 rounded-lg font-medium text-gray-700 hover:bg-gray-50 transition-colors">
+                Cancel audit
+            </button>
+        </form>
+        <a href="{{ url_for('stock.zone_audit_session', zone_code=zone_code) }}"
+           class="px-6 py-3 border border-gray-300 rounded-lg font-medium text-gray-700 hover:bg-gray-50 transition-colors">
+            Keep audit open
+        </a>
+    </div>
+</div>
+{% endblock %}
