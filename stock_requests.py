@@ -181,17 +181,17 @@ def fulfill_request(request_id):
         
         qty = 1.0
         
-        # Calculate proportional KG
+        # Calculate proportional KG (cast to Decimal-safe float, like stock.py)
         original_pieces = stock.quantity_pieces
         if original_pieces > 0:
-            kg_ratio = stock.quantity_kg / original_pieces
+            kg_ratio = float(stock.quantity_kg) / float(original_pieces)
             deduct_kg = qty * kg_ratio
-            stock.quantity_kg -= deduct_kg
+            stock.quantity_kg = float(stock.quantity_kg) - deduct_kg
         else:
             deduct_kg = 0
         
-        # Deduct from stock
-        stock.quantity_pieces -= qty
+        # Deduct from stock (float math, like stock.py)
+        stock.quantity_pieces = float(stock.quantity_pieces) - qty
         total_deducted_pieces += qty
         total_deducted_kg += deduct_kg
         

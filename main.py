@@ -5,6 +5,7 @@ from dotenv import load_dotenv
 import os
 import time
 import threading
+import uuid
 from collections import defaultdict
 import redis
 import json
@@ -55,8 +56,8 @@ def rate_limit_login(ip, max_attempts=5, window_seconds=300):
             if current_attempts >= max_attempts:
                 return False
 
-            # Add current attempt
-            redis_client.zadd(key, {str(now): now})
+            # Add current attempt (unique member so rapid attempts don't collide)
+            redis_client.zadd(key, {f"{now}:{uuid.uuid4().hex}": now})
             redis_client.expire(key, window_seconds + 60)
             return True
         except Exception:
@@ -71,16 +72,19 @@ def rate_limit_login(ip, max_attempts=5, window_seconds=300):
     return True
 
 
-def create_app():
+def create_app(test_config=None):
     app = Flask(__name__)
     app.config["SECRET_KEY"] = os.environ.get("SECRET_KEY")
-    if not app.config["SECRET_KEY"]:
+    if not app.config["SECRET_KEY"] and not test_config:
         raise ValueError(
             "No SECRET_KEY set for Flask application. Please set the SECRET_KEY environment variable in production."
         )
     app.config["SQLALCHEMY_DATABASE_URI"] = "sqlite:///factory_stock.db"
     app.config["SQLALCHEMY_TRACK_MODIFICATIONS"] = False
     app.config["PERMANENT_SESSION_LIFETIME"] = 1800  # 30 minutes
+
+    if test_config:
+        app.config.update(test_config)
     app.config["SESSION_COOKIE_SECURE"] = (
         os.getenv("SESSION_COOKIE_SECURE", "False").lower() == "true"
     )
@@ -121,11 +125,8 @@ def create_app():
         # Get the endpoint name
         endpoint = request.endpoint
 
-        # If endpoint is public, allow access
-        if endpoint and endpoint in public_endpoints:
-            return None
-
-        # Rate limit login attempts
+        # Rate limit login attempts (the login endpoint is public, so the
+        # limit must be applied before the public-endpoint shortcut below)
         if endpoint == "auth.login" and request.method == "POST":
             client_ip = request.remote_addr or request.environ.get(
                 "HTTP_X_FORWARDED_FOR", "unknown"
@@ -136,18 +137,28 @@ def create_app():
                 )
                 return render_template("login.html"), 429
 
-        # If user is NOT authenticated, redirect to login
+        # Unauthenticated users may only access public endpoints
         if not current_user.is_authenticated:
+            if endpoint and endpoint in public_endpoints:
+                return None
             # Store the original URL to redirect back after login
             session["next_url"] = request.url
             return redirect(url_for("auth.login"))
 
         # Verify user is still active
-        if current_user.is_authenticated and not current_user.is_active:
+        if not current_user.is_active:
             logout_user()
             session.clear()
             flash("Account deactivated. Contact administrator.", "error")
             return redirect(url_for("auth.login"))
+            client_ip = request.remote_addr or request.environ.get(
+                "HTTP_X_FORWARDED_FOR", "unknown"
+            )
+            if not rate_limit_login(client_ip):
+                flash(
+                    "Too many login attempts. Please try again in 5 minutes.", "error"
+                )
+                return render_template("login.html"), 429
 
     # Add cache control to prevent browser caching of protected pages
     @app.after_request

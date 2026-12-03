@@ -20,9 +20,15 @@ jobs:
         python -m pip install --upgrade pip
         pip install -r requirements.txt
 
+    - name: Install dev dependencies
+      run: pip install -r requirements-dev.txt
+
     - name: Smoke Test (does the app boot?)
       env:
         SECRET_KEY: "ci-test-key-only"
         FLASK_APP: main.py
       run: |
         python -c "from main import create_app; app = create_app(); print('App boots OK')"
+
+    - name: Run unit tests
+      run: python -m pytest
