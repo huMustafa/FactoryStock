@@ -141,3 +141,155 @@ def test_stock_out_ignores_foreign_stock_ids(client, store_keeper, zones, stock_
         from models import Stock
 
         assert Stock.query.get(s_b.id).quantity_pieces == 1
+
+
+def test_stock_in_preselects_zone(client, store_keeper, zones, login):
+    login(store_keeper.username, "StorePass123!")
+    resp = client.get("/stock/in?zone=B-02")
+    assert resp.status_code == 200
+    assert b'value="B-02" selected' in resp.data
+
+
+def _stock_in_full(client, login, store_keeper, next_url=None):
+    login(store_keeper.username, "StorePass123!")
+    url = "/stock/in" + (f"?next={next_url}" if next_url else "")
+    return client.post(
+        url,
+        data={
+            "type": "sheet",
+            "material": "PE",
+            "width": "20",
+            "length": "",
+            "micron": "60",
+            "weight": "5.0",
+            "printed": "off",
+            "zone": "A-01",
+        },
+        follow_redirects=False,
+    )
+
+
+def test_stock_in_redirects_to_safe_next(client, store_keeper, zones, login):
+    resp = _stock_in_full(client, login, store_keeper, next_url="/stock/usage-report")
+    assert resp.status_code == 302
+    assert resp.headers["Location"].endswith("/stock/usage-report")
+
+
+def test_stock_in_ignores_external_next(client, store_keeper, zones, login):
+    resp = _stock_in_full(client, login, store_keeper, next_url="https://evil.com/")
+    assert resp.status_code == 302
+    assert resp.headers["Location"].endswith("/stock/")
+
+
+def test_stock_in_ignores_double_slash_next(client, store_keeper, zones, login):
+    resp = _stock_in_full(client, login, store_keeper, next_url="//evil.com/")
+    assert resp.status_code == 302
+    assert resp.headers["Location"].endswith("/stock/")
+
+
+def test_stock_in_owner_with_audit_param(client, owner, zones, login):
+    # Owner may access stock_in only when coming from zone audit (?audit=1)
+    login(owner.username, "OwnerPass123!")
+    resp = client.get("/stock/in?audit=1")
+    assert resp.status_code == 200
+    assert b"Stock In" in resp.data
+
+
+def test_stock_in_owner_without_audit_param_rejected(client, owner, zones, login):
+    login(owner.username, "OwnerPass123!")
+    resp = client.get("/stock/in", follow_redirects=True)
+    assert resp.status_code == 200
+    assert b"Unauthorized access" in resp.data
+
+
+def test_stock_in_store_keeper_with_and_without_audit_param(client, store_keeper, zones, login):
+    login(store_keeper.username, "StorePass123!")
+    assert client.get("/stock/in").status_code == 200
+    assert client.get("/stock/in?audit=1").status_code == 200
+
+
+def test_stock_in_owner_post_with_audit_param(client, owner, zones, login, stock_factory):
+    login(owner.username, "OwnerPass123!")
+    before = Stock.query.count() if False else None
+    resp = client.post(
+        "/stock/in?audit=1&next=/stock/zone-audit/zone/A-01",
+        data={
+            "type": "sheet",
+            "material": "PE",
+            "width": "20",
+            "length": "",
+            "micron": "60",
+            "weight": "5.0",
+            "printed": "off",
+            "zone": "A-01",
+        },
+        follow_redirects=False,
+    )
+    assert resp.status_code == 302
+    assert resp.headers["Location"].endswith("/stock/zone-audit/zone/A-01")
+
+    with client.application.app_context():
+        from models import Stock, Transaction
+
+        new_stock = Stock.query.filter_by(zone_code="A-01").order_by(Stock.id.desc()).first()
+        assert new_stock is not None
+        assert new_stock.quantity_pieces == 1
+        assert new_stock.quantity_kg == 5.0
+        txs = Transaction.query.filter_by(transaction_type="IN").all()
+        assert len(txs) >= 1
+
+
+def test_stock_in_audit_creates_checked_entry(client, owner, zones, login):
+    # Start an open audit for zone A-01
+    login(owner.username, "OwnerPass123!")
+    client.get("/stock/zone-audit/zone/A-01")
+
+    with client.application.app_context():
+        from models import ZoneAudit
+
+        audit = ZoneAudit.query.filter_by(zone_code="A-01", status="open").first()
+        assert audit is not None
+
+    # Tick an existing item first (there are none yet in A-01, so skip ticking;
+    # the new audited item should come back auto-checked)
+
+    # Stock in a new item via the audit flow
+    resp = client.post(
+        "/stock/in?audit=1&zone=A-01&next=/stock/zone-audit/zone/A-01",
+        data={
+            "type": "sheet",
+            "material": "PE",
+            "width": "20",
+            "length": "",
+            "micron": "60",
+            "weight": "5.0",
+            "printed": "off",
+            "zone": "A-01",
+            "audit": "1",
+        },
+        follow_redirects=False,
+    )
+    assert resp.status_code == 302
+    assert resp.headers["Location"].endswith("/stock/zone-audit/zone/A-01")
+
+    # Return to the audit session page and verify the new item is auto-checked
+    resp = client.get("/stock/zone-audit/zone/A-01")
+    assert resp.status_code == 200
+    assert b'checked' in resp.data
+
+    with client.application.app_context():
+        from models import Stock, ZoneAuditEntry
+
+        new_stock = (
+            Stock.query.filter_by(zone_code="A-01", quantity_kg=5.0)
+            .order_by(Stock.id.desc())
+            .first()
+        )
+        assert new_stock is not None
+        assert new_stock.quantity_pieces == 1
+        assert new_stock.quantity_kg == 5.0
+
+        entry = ZoneAuditEntry.query.filter_by(stock_id=new_stock.id).first()
+        assert entry is not None
+        assert entry.checked is True
+        assert entry.result == "VERIFIED"

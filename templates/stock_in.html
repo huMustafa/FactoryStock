@@ -15,6 +15,12 @@
     <div class="bg-white rounded-lg shadow p-6">
         <form method="POST" id="stockInForm" class="space-y-6">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            {% if next_url %}
+            <input type="hidden" name="next" value="{{ next_url }}">
+            {% endif %}
+            {% if is_audit_context %}
+            <input type="hidden" name="audit" value="1">
+            {% endif %}
             <!-- Item Type & Material -->
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-6">
                 <div>
@@ -174,7 +180,7 @@
                             class="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-blue-500">
                         <option value="">Select zone...</option>
                         {% for zone in zones %}
-                        <option value="{{ zone.code }}">{{ zone.code }} - {{ zone.description or 'No description' }}</option>
+                        <option value="{{ zone.code }}" {% if selected_zone == zone.code %}selected{% endif %}>{{ zone.code }} - {{ zone.description or 'No description' }}</option>
                         {% endfor %}
                     </select>
                 </div>

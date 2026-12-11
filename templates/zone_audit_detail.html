@@ -52,38 +52,40 @@
 
     {% if entries %}
     <div class="bg-white rounded-lg shadow overflow-hidden">
-        <table class="w-full">
-            <thead class="bg-gray-50 border-b border-gray-200">
-                <tr>
-                    <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Item</th>
-                    <th class="px-6 py-3 text-right text-xs font-medium text-gray-500 uppercase">Weight (kg)</th>
-                    <th class="px-6 py-3 text-center text-xs font-medium text-gray-500 uppercase">Found</th>
-                    <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Result</th>
-                </tr>
-            </thead>
-            <tbody class="divide-y divide-gray-200">
-                {% for entry in entries %}
-                <tr class="hover:bg-gray-50">
-                    <td class="px-6 py-4 text-sm">{{ entry.item_name }}</td>
-                    <td class="px-6 py-4 text-right text-sm">{{ "%.2f"|format(entry.quantity_kg) }}</td>
-                    <td class="px-6 py-4 text-center text-sm">
-                        {% if entry.checked %}<span class="text-green-600"><i class="fas fa-check"></i></span>
-                        {% else %}<span class="text-gray-400"><i class="fas fa-times"></i></span>{% endif %}
-                    </td>
-                    <td class="px-6 py-4 text-sm">
-                        <span class="px-3 py-1 text-xs font-semibold rounded-full
-                            {% if entry.result == 'VERIFIED' %}bg-green-100 text-green-700
-                            {% elif entry.result == 'REMOVED' %}bg-red-100 text-red-700
-                            {% elif entry.result == 'ADDED' %}bg-blue-100 text-blue-700
-                            {% elif entry.result == 'ALREADY_OUT' %}bg-yellow-100 text-yellow-700
-                            {% else %}bg-gray-100 text-gray-700{% endif %}">
-                            {{ entry.result.replace('_', ' ') }}
-                        </span>
-                    </td>
-                </tr>
-                {% endfor %}
-            </tbody>
-        </table>
+        <div class="overflow-x-auto">
+            <table class="w-full whitespace-nowrap">
+                <thead class="bg-gray-50 border-b border-gray-200">
+                    <tr>
+                        <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Item</th>
+                        <th class="px-6 py-3 text-right text-xs font-medium text-gray-500 uppercase">Weight (kg)</th>
+                        <th class="px-6 py-3 text-center text-xs font-medium text-gray-500 uppercase">Found</th>
+                        <th class="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Result</th>
+                    </tr>
+                </thead>
+                <tbody class="divide-y divide-gray-200">
+                    {% for entry in entries %}
+                    <tr class="hover:bg-gray-50">
+                        <td class="px-6 py-4 text-sm">{{ entry.item_name }}</td>
+                        <td class="px-6 py-4 text-right text-sm">{{ "%.2f"|format(entry.quantity_kg) }}</td>
+                        <td class="px-6 py-4 text-center text-sm">
+                            {% if entry.checked %}<span class="text-green-600"><i class="fas fa-check"></i></span>
+                            {% else %}<span class="text-gray-400"><i class="fas fa-times"></i></span>{% endif %}
+                        </td>
+                        <td class="px-6 py-4 text-sm">
+                            <span class="px-3 py-1 text-xs font-semibold rounded-full
+                                {% if entry.result == 'VERIFIED' %}bg-green-100 text-green-700
+                                {% elif entry.result == 'REMOVED' %}bg-red-100 text-red-700
+                                {% elif entry.result == 'ADDED' %}bg-blue-100 text-blue-700
+                                {% elif entry.result == 'ALREADY_OUT' %}bg-yellow-100 text-yellow-700
+                                {% else %}bg-gray-100 text-gray-700{% endif %}">
+                                {{ entry.result.replace('_', ' ') }}
+                            </span>
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
     </div>
     {% endif %}
 

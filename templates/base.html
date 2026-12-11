@@ -23,17 +23,25 @@
         select, textarea {
             font-size: 16px;
         }
+        /* Ensure horizontal scroll works on mobile tables even if the Tailwind
+           utility is missing, and keep scroll smooth on touch devices. */
+        .overflow-x-auto {
+            overflow-x: auto;
+            -webkit-overflow-scrolling: touch;
+        }
+        .whitespace-nowrap {
+            white-space: nowrap;
+        }
     </style>
 </head>
-<body class="bg-gray-50 font-sans" x-data="{ sidebarOpen: false }" @keydown.escape="sidebarOpen = false">
+<body class="bg-gray-50 font-sans">
     {% if current_user.is_authenticated %}
     <div class="flex h-screen min-w-0">
         <!-- Mobile overlay: closes the drawer on tap -->
-        <div x-show="sidebarOpen" x-cloak class="fixed inset-0 z-10 bg-black bg-opacity-50 lg:hidden" @click="sidebarOpen = false"></div>
+        <div id="drawerOverlay" class="fixed inset-0 z-10 bg-black bg-opacity-50 lg:hidden x-cloak hidden"></div>
 
         <!-- Sidebar: slide-in drawer on phones, fixed/visible from lg up -->
-        <aside class="bg-white border-r border-gray-200 w-64 flex-shrink-0 fixed inset-y-0 left-0 z-20 transform -translate-x-full transition duration-300 ease-in-out lg:static lg:inset-y-auto lg:z-auto lg:border-r-0 lg:translate-x-0"
-               :class="sidebarOpen ? 'translate-x-0' : '-translate-x-full'">
+        <aside id="drawerSidebar" class="bg-white border-r border-gray-200 w-64 flex-shrink-0 fixed inset-y-0 left-0 z-20 transform -translate-x-full transition duration-300 ease-in-out lg:static lg:inset-y-auto lg:z-auto lg:border-r-0 lg:translate-x-0">
             <div class="p-6 border-b border-gray-200">
                 <div class="flex items-center gap-3">
                     <i class="fas fa-cube text-blue-600 text-2xl"></i>
@@ -42,7 +50,7 @@
             </div>
 
             <div class="flex items-center justify-between px-4 py-3">
-                <button @click="sidebarOpen = false" class="text-gray-600 hover:text-gray-900 lg:hidden">
+                <button id="drawerClose" class="text-gray-600 hover:text-gray-900 lg:hidden">
                     <i class="fas fa-chevron-left text-xl"></i>
                 </button>
             </div>
@@ -98,6 +106,11 @@
                     <i class="fas fa-history w-5"></i>
                     <span>Audit Log</span>
                 </a>
+                <a href="{{ url_for('stock.zone_audit_index') }}" 
+                   class="flex items-center gap-3 px-4 py-3 rounded-lg text-gray-700 hover:bg-gray-100 transition-colors">
+                    <i class="fas fa-clipboard-check w-5"></i>
+                    <span>Zone Audit</span>
+                </a>
                 <a href="{{ url_for('settings.settings') }}" 
                    class="flex items-center gap-3 px-4 py-3 rounded-lg text-gray-700 hover:bg-gray-100 transition-colors">
                     <i class="fas fa-cog w-5"></i>
@@ -128,7 +141,7 @@
             <!-- Top Bar -->
             <header class="bg-white border-b border-gray-200 px-6 py-4">
                 <div class="flex items-center justify-between">
-                    <button @click="sidebarOpen = !sidebarOpen" class="text-gray-600 hover:text-gray-900 lg:hidden">
+                    <button id="drawerToggle" class="text-gray-600 hover:text-gray-900 lg:hidden">
                         <i class="fas fa-bars text-xl"></i>
                     </button>
                     
@@ -174,5 +187,35 @@
     {% else %}
     {% block guest_content %}{% endblock %}
     {% endif %}
+    <script>
+        document.addEventListener('DOMContentLoaded', function() {
+            var toggle = document.getElementById('drawerToggle');
+            var close = document.getElementById('drawerClose');
+            var overlay = document.getElementById('drawerOverlay');
+            var sidebar = document.getElementById('drawerSidebar');
+
+            if (!toggle || !close || !overlay || !sidebar) return;
+
+            function openDrawer() {
+                sidebar.classList.remove('-translate-x-full');
+                sidebar.classList.add('translate-x-0');
+                overlay.classList.remove('hidden');
+            }
+
+            function closeDrawer() {
+                sidebar.classList.remove('translate-x-0');
+                sidebar.classList.add('-translate-x-full');
+                overlay.classList.add('hidden');
+            }
+
+            toggle.addEventListener('click', openDrawer);
+            close.addEventListener('click', closeDrawer);
+            overlay.addEventListener('click', closeDrawer);
+
+            document.addEventListener('keydown', function(e) {
+                if (e.key === 'Escape') closeDrawer();
+            });
+        });
+    </script>
 </body>
 </html>

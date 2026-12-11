@@ -109,61 +109,6 @@ def test_audit_tick_ajax(client, login, owner, zones, stock_factory):
     assert resp.status_code == 400
 
 
-def test_audit_add_found_item(client, login, owner, zones, stock_factory):
-    stock_factory(zone_code="A-01", weight=2.5)
-    _open_audit_ids(client, login, owner, "A-01")
-
-    resp = client.post(
-        "/stock/zone-audit/zone/A-01/add",
-        data={
-            "type": "bag",
-            "material": "PE",
-            "width": "10",
-            "length": "8",
-            "micron": "70",
-            "weight": "1.5",
-            "printed": "off",
-        },
-        follow_redirects=True,
-    )
-    assert resp.status_code == 200
-    assert b"Item added and marked as found" in resp.data
-
-    with client.application.app_context():
-        from models import ZoneAuditEntry, Transaction
-
-        added = ZoneAuditEntry.query.filter_by(result="ADDED").first()
-        assert added is not None and added.checked is True
-        assert Stock.query.filter_by(zone_code="A-01").count() == 2
-        txs = Transaction.query.filter_by(transaction_type="AUDIT_ADD").all()
-        assert len(txs) == 1
-        assert "Zone Audit #" in txs[0].notes
-
-
-@pytest.mark.parametrize(
-    "overrides,message",
-    [
-        ({"micron": "abc"}, "single integer"),
-        ({"weight": ""}, "All required fields"),
-        ({"type": "roll", "width": ""}, "Width is required"),
-    ],
-)
-def test_audit_add_validation(client, login, owner, zones, overrides, message):
-    _open_audit_ids(client, login, owner, "A-01")
-    data = {
-        "type": "bag", "material": "PE", "width": "10", "length": "8",
-        "micron": "70", "weight": "1.5",
-    }
-    data.update(overrides)
-    resp = client.post(
-        "/stock/zone-audit/zone/A-01/add",
-        data=data,
-        follow_redirects=True,
-    )
-    assert resp.status_code == 200
-    assert message.encode() in resp.data
-
-
 def test_audit_finish_removes_only_unticked(
     client, login, owner, zones, stock_factory
 ):
@@ -205,6 +150,43 @@ def test_audit_finish_removes_only_unticked(
         assert "Zone Audit #" in txs[0].notes and "A-01" in txs[0].notes
 
 
+def test_audit_finish_zero_unticked(client, login, owner, zones, stock_factory):
+    stock_factory(zone_code="A-01", weight=2.5)
+    login(owner.username, "OwnerPass123!")
+    resp = client.get("/stock/zone-audit/zone/A-01")
+    assert resp.status_code == 200
+
+    with client.application.app_context():
+        from models import ZoneAudit, ZoneAuditEntry
+
+        audit = ZoneAudit.query.filter_by(zone_code="A-01", status="open").first()
+        entry = ZoneAuditEntry.query.filter_by(audit_id=audit.id).first()
+
+    # tick the only entry so nothing is left to remove on finish
+    client.post(
+        f"/stock/zone-audit/zone/A-01/tick",
+        data=json.dumps({"entry_id": entry.id, "checked": True}),
+        content_type="application/json",
+    )
+
+    resp = client.post("/stock/zone-audit/zone/A-01/finish", follow_redirects=True)
+    assert resp.status_code == 200
+    assert b"Zone audit finished" in resp.data
+
+    with client.application.app_context():
+        from models import ZoneAudit, Stock, Transaction
+
+        audit = ZoneAudit.query.first()
+        assert audit.status == "finished"
+        assert audit.removed_count == 0
+        assert audit.verified_count == 1
+        # nothing removed: stock untouched
+        assert Stock.query.filter_by(zone_code="A-01").count() == 1
+        assert Stock.query.first().quantity_pieces == 1
+        # no removal transactions written
+        assert Transaction.query.filter_by(transaction_type="AUDIT_REMOVE").count() == 0
+
+
 def test_audit_double_finish_blocked(client, login, owner, zones, stock_factory):
     stock_factory(zone_code="A-01", weight=1.0)
     _open_audit_ids(client, login, owner, "A-01")
@@ -222,15 +204,8 @@ def test_audit_double_finish_blocked(client, login, owner, zones, stock_factory)
 
 def test_audit_cancel_changes_nothing(client, login, owner, zones, stock_factory):
     s = stock_factory(zone_code="A-01", weight=4.0)
-    audit, entries = _open_audit_ids(client, login, owner, "A-01")
-    # add an item during the audit
-    client.post(
-        "/stock/zone-audit/zone/A-01/add",
-        data={
-            "type": "bag", "material": "PE", "width": "11", "length": "7",
-            "micron": "50", "weight": "2.0",
-        },
-    )
+    _open_audit_ids(client, login, owner, "A-01")
+
     resp = client.post("/stock/zone-audit/zone/A-01/cancel", follow_redirects=True)
     assert resp.status_code == 200
     assert b"No stock was changed" in resp.data
@@ -240,8 +215,8 @@ def test_audit_cancel_changes_nothing(client, login, owner, zones, stock_factory
 
         assert ZoneAudit.query.first().status == "cancelled"
         assert Stock.query.get(s.id).quantity_pieces == 1
-        # item added during the audit stays in stock
-        assert Stock.query.filter_by(zone_code="A-01").count() == 2
+        # nothing was added or removed
+        assert Stock.query.filter_by(zone_code="A-01").count() == 1
 
 
 def test_audit_changes_during_audit(client, login, owner, store_keeper, zones, stock_factory):
@@ -296,3 +271,25 @@ def test_audit_full_history(client, login, owner, zones, stock_factory):
         audit_id = ZoneAudit.query.first().id
     resp = client.get(f"/stock/zone-audit/{audit_id}")
     assert resp.status_code == 200
+
+
+def test_zone_audit_session_forms_have_csrf_token(client, owner, zones, stock_factory, login):
+    """Every POST form on the zone audit session page must carry a CSRF token."""
+    login(owner.username, "OwnerPass123!")
+    stock_factory(zone_code="A-01", weight=2.5)
+    resp = client.get("/stock/zone-audit/zone/A-01")
+    assert resp.status_code == 200
+    html = resp.get_data(as_text=True)
+
+    import re
+
+    form_blocks = re.findall(
+        r'<form[^>]*method="POST"[^>]*>.*?</form>',
+        html,
+        re.DOTALL | re.IGNORECASE,
+    )
+    assert form_blocks, "expected at least one POST form on the session page"
+    for block in form_blocks:
+        assert 'name="csrf_token"' in block, (
+            "POST form missing CSRF token: " + block[:120].replace("\n", " ")
+        )

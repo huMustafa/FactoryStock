@@ -13,7 +13,6 @@ from audit_service import (
     list_audits,
     list_zone_audits,
     tick_entry,
-    add_found_item,
     review_data,
     finish_audit,
     cancel_audit,
@@ -126,14 +125,24 @@ def stock_directory():
     )
 
 
+def _is_safe_next(url):
+    """Return True only for same-origin-internal paths safe to redirect to."""
+    return bool(url) and url.startswith("/") and not url.startswith("//")
+
+
 @stock_bp.route("/in", methods=["GET", "POST"])
 @login_required
 def stock_in():
-    if current_user.role != "store_keeper":
+    is_audit_context = request.args.get("audit") == "1"
+    if current_user.role not in (["store_keeper", "owner"] if is_audit_context else ["store_keeper"]):
         flash("Unauthorized access", "error")
         return redirect(url_for("stock.stock_directory"))
 
+    selected_zone = request.args.get("zone") or request.form.get("zone")
+    next_url = request.args.get("next") or request.form.get("next")
+
     if request.method == "POST":
+        is_audit_context = request.form.get("audit") == "1" or is_audit_context
         # Get and validate form data
         material = sanitize_input(request.form.get("material", ""), 20)
         item_type = sanitize_input(request.form.get("type", ""), 20)
@@ -189,53 +198,107 @@ def stock_in():
         if not all([material, item_type, micron_label, weight is not None, zone_code]):
             flash("All required fields must be filled", "error")
             zones = Zone.query.order_by(Zone.code).all()
-            return render_template("stock_in.html", zones=zones)
+            return render_template(
+            "stock_in.html",
+            zones=zones,
+            selected_zone=selected_zone,
+            next_url=next_url,
+            is_audit_context=is_audit_context,
+        )
 
         if item_type not in ["roll", "sheet", "bag"]:
             flash("Invalid item type", "error")
             zones = Zone.query.order_by(Zone.code).all()
-            return render_template("stock_in.html", zones=zones)
+            return render_template(
+            "stock_in.html",
+            zones=zones,
+            selected_zone=selected_zone,
+            next_url=next_url,
+            is_audit_context=is_audit_context,
+        )
 
         if material not in ["PE", "HDPE", "PP", "PE - Recycle", "HDPE - Recycle"]:
             flash("Invalid material", "error")
             zones = Zone.query.order_by(Zone.code).all()
-            return render_template("stock_in.html", zones=zones)
+            return render_template(
+            "stock_in.html",
+            zones=zones,
+            selected_zone=selected_zone,
+            next_url=next_url,
+            is_audit_context=is_audit_context,
+        )
 
         # Validate zone exists
         if not Zone.query.get(zone_code):
             flash("Invalid zone", "error")
             zones = Zone.query.order_by(Zone.code).all()
-            return render_template("stock_in.html", zones=zones)
+            return render_template(
+            "stock_in.html",
+            zones=zones,
+            selected_zone=selected_zone,
+            next_url=next_url,
+            is_audit_context=is_audit_context,
+        )
 
         # Validate dimensions based on item type
         if item_type in ["roll", "sheet"] and width <= 0:
             flash("Width is required for rolls and sheets", "error")
             zones = Zone.query.order_by(Zone.code).all()
-            return render_template("stock_in.html", zones=zones)
+            return render_template(
+            "stock_in.html",
+            zones=zones,
+            selected_zone=selected_zone,
+            next_url=next_url,
+            is_audit_context=is_audit_context,
+        )
 
         if item_type == "bag":
             if length <= 0:
                 flash("Length is required for bags", "error")
                 zones = Zone.query.order_by(Zone.code).all()
-                return render_template("stock_in.html", zones=zones)
+                return render_template(
+            "stock_in.html",
+            zones=zones,
+            selected_zone=selected_zone,
+            next_url=next_url,
+            is_audit_context=is_audit_context,
+        )
             if width <= 0:
                 flash("Width is required for bags", "error")
                 zones = Zone.query.order_by(Zone.code).all()
-                return render_template("stock_in.html", zones=zones)
+                return render_template(
+            "stock_in.html",
+            zones=zones,
+            selected_zone=selected_zone,
+            next_url=next_url,
+            is_audit_context=is_audit_context,
+        )
 
         # Validate micron format based on item type
         micron_error = validate_micron(micron_label, item_type)
         if micron_error:
             flash(micron_error, "error")
             zones = Zone.query.order_by(Zone.code).all()
-            return render_template("stock_in.html", zones=zones)
+            return render_template(
+            "stock_in.html",
+            zones=zones,
+            selected_zone=selected_zone,
+            next_url=next_url,
+            is_audit_context=is_audit_context,
+        )
 
         # Validate width and weight constraints for roll and sheet
         constraint_error = validate_stock_in_constraints(item_type, width, weight)
         if constraint_error:
             flash(constraint_error, "error")
             zones = Zone.query.order_by(Zone.code).all()
-            return render_template("stock_in.html", zones=zones)
+            return render_template(
+            "stock_in.html",
+            zones=zones,
+            selected_zone=selected_zone,
+            next_url=next_url,
+            is_audit_context=is_audit_context,
+        )
 
         # Find or create item
         item = Item.query.filter_by(
@@ -281,6 +344,29 @@ def stock_in():
         )
         db.session.add(stock)
 
+        # If this stock-in was initiated from an open zone audit, auto-check
+        # the new piece in the audit so it shows as found on return.
+        if is_audit_context and selected_zone:
+            db.session.flush()  # assign stock.id before creating the entry
+            open_audit = (
+                ZoneAudit.query.filter_by(zone_code=selected_zone, status="open")
+                .order_by(ZoneAudit.started_at.desc())
+                .first()
+            )
+            if open_audit:
+                db.session.add(
+                    ZoneAuditEntry(
+                        audit_id=open_audit.id,
+                        stock_id=stock.id,
+                        item_name=item.display_name,
+                        quantity_kg=weight,
+                        date_received=date_received,
+                        zone_code=selected_zone,
+                        checked=True,
+                        result="VERIFIED",
+                    )
+                )
+
         # Log transaction
         transaction = Transaction(
             transaction_type="IN",
@@ -318,12 +404,20 @@ def stock_in():
         )
 
         flash("Stock added successfully", "success")
+        if _is_safe_next(next_url):
+            return redirect(next_url)
         return redirect(url_for("stock.stock_directory"))
 
     # GET request - show form
     zones = Zone.query.order_by(Zone.code).all()
     return render_template(
-        "stock_in.html", zones=zones, materials=MATERIALS, item_types=ITEM_TYPES
+        "stock_in.html",
+        zones=zones,
+        selected_zone=selected_zone,
+        next_url=next_url,
+        is_audit_context=is_audit_context,
+        materials=MATERIALS,
+        item_types=ITEM_TYPES,
     )
 
 
@@ -336,6 +430,7 @@ def direct_usage():
         return redirect(url_for("stock.stock_directory"))
 
     if request.method == "POST":
+        is_audit_context = request.form.get("audit") == "1" or is_audit_context
         # Get and validate form data
         material = sanitize_input(request.form.get("material", ""), 20)
         item_type = sanitize_input(request.form.get("type", ""), 20)
@@ -544,7 +639,9 @@ def zone_audit_detail(audit_id):
 
     entries = (
         ZoneAuditEntry.query.filter_by(audit_id=audit.id)
-        .order_by(ZoneAuditEntry.id.asc())
+        .outerjoin(Stock, ZoneAuditEntry.stock_id == Stock.id)
+        .outerjoin(Item, Stock.item_id == Item.id)
+        .order_by(Item.width_inches.asc().nullslast(), ZoneAuditEntry.item_name.asc())
         .all()
     )
     return render_template("zone_audit_detail.html", audit=audit, entries=entries)
@@ -564,7 +661,9 @@ def zone_audit_session(zone_code):
     audit = start_or_resume_audit(zone_code, current_user.id)
     entries = (
         ZoneAuditEntry.query.filter_by(audit_id=audit.id)
-        .order_by(ZoneAuditEntry.id.asc())
+        .outerjoin(Stock, ZoneAuditEntry.stock_id == Stock.id)
+        .outerjoin(Item, Stock.item_id == Item.id)
+        .order_by(Item.width_inches.asc().nullslast(), ZoneAuditEntry.item_name.asc())
         .all()
     )
 
@@ -615,34 +714,6 @@ def zone_audit_tick(zone_code):
             "result": entry.result,
         }
     )
-
-
-@stock_bp.route("/zone-audit/zone/<zone_code>/add", methods=["POST"])
-@login_required
-def zone_audit_add(zone_code):
-    blocked = _owner_required()
-    if blocked:
-        return blocked
-
-    audit = (
-        ZoneAudit.query.filter_by(zone_code=zone_code, status="open")
-        .order_by(ZoneAudit.started_at.desc())
-        .first()
-    )
-    if audit is None:
-        flash("No open audit for this zone.", "error")
-        return redirect(url_for("stock.zone_audit_index"))
-
-    try:
-        add_found_item(audit.id, request.form, current_user.id)
-        flash("Item added and marked as found.", "success")
-    except AuditError as exc:
-        flash(str(exc), "error")
-    except Exception:
-        db.session.rollback()
-        flash("Could not add the item. Please try again.", "error")
-
-    return redirect(url_for("stock.zone_audit_session", zone_code=zone_code))
 
 
 @stock_bp.route("/zone-audit/zone/<zone_code>/review")

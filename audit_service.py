@@ -8,13 +8,6 @@ from datetime import datetime
 from decimal import Decimal
 
 from models import db, ZoneAudit, ZoneAuditEntry, Stock, Transaction, Item, User
-from constants import MATERIALS, ITEM_TYPES
-from validators import (
-    validate_float,
-    validate_micron,
-    validate_stock_in_constraints,
-    sanitize_input,
-)
 
 AUDIT_ADD = "AUDIT_ADD"
 AUDIT_REMOVE = "AUDIT_REMOVE"
@@ -138,160 +131,6 @@ def tick_entry(audit_id, entry_id, checked, owner_id):
     return entry
 
 
-def add_found_item(audit_id, form, owner_id):
-    """Add a physically-found item during an audit.
-
-    Same fields and validation as Stock In. One piece per entry.
-    Returns (entry, stock). Raises AuditError with a user-facing message on
-    validation failure.
-    """
-    audit = db.session.get(ZoneAudit, audit_id)
-    if audit is None:
-        raise AuditError("Audit not found")
-    if audit.owner_id != owner_id:
-        raise AuditError("Not allowed to change this audit")
-    _require_open_audit(audit)
-
-    material = sanitize_input(form.get("material", ""), 20)
-    item_type = sanitize_input(form.get("type", ""), 20)
-    width = validate_float(form.get("width", 0), 0, 10000)
-    length = validate_float(form.get("length", 0), 0, 10000)
-    micron_label = sanitize_input(form.get("micron", ""), 20)
-    weight = validate_float(form.get("weight"), 0.01, 100000)
-    is_printed = form.get("printed") == "on"
-    print_details = (
-        sanitize_input(form.get("print_details", ""), 200) if is_printed else None
-    )
-    buyer_name = sanitize_input(form.get("buyer", ""), 100) if is_printed else None
-
-    gusset = validate_float(form.get("gusset"), 0, 10000)
-    flap = validate_float(form.get("flap"), 0, 10000)
-    brand_name = sanitize_input(form.get("brand_name", ""), 100)
-    handle_type = sanitize_input(form.get("handle_type", ""), 20)
-
-    has_gusset = form.get("has_gusset") == "on"
-    gusset_type = (
-        sanitize_input(form.get("gusset_type", ""), 20) if has_gusset else None
-    )
-    gusset_length_inches = (
-        validate_float(form.get("gusset_length"), 0, 10000) if has_gusset else None
-    )
-    color = sanitize_input(form.get("color", ""), 50)
-
-    dimension_unit = form.get("dimension_unit", "inch")
-    if item_type == "bag" and dimension_unit == "cm":
-        width = width / 2.54 if width else 0
-        length = length / 2.54 if length else 0
-
-    if not all([material, item_type, micron_label, weight is not None]):
-        raise AuditError("All required fields must be filled")
-
-    if item_type not in ["roll", "sheet", "bag"]:
-        raise AuditError("Invalid item type")
-
-    if material not in MATERIALS:
-        raise AuditError("Invalid material")
-
-    if item_type in ["roll", "sheet"] and (width is None or width <= 0):
-        raise AuditError("Width is required for rolls and sheets")
-
-    if item_type == "bag":
-        if length is None or length <= 0:
-            raise AuditError("Length is required for bags")
-        if width is None or width <= 0:
-            raise AuditError("Width is required for bags")
-
-    micron_error = validate_micron(micron_label, item_type)
-    if micron_error:
-        raise AuditError(micron_error)
-
-    constraint_error = validate_stock_in_constraints(item_type, width, weight)
-    if constraint_error:
-        raise AuditError(constraint_error)
-
-    item = Item.query.filter_by(
-        item_type=item_type,
-        material=material,
-        width_inches=width,
-        length_inches=length,
-        micron_label=micron_label,
-        is_printed=is_printed,
-        buyer_name=buyer_name,
-    ).first()
-
-    if not item:
-        item = Item(
-            item_type=item_type,
-            material=material,
-            width_inches=width,
-            length_inches=length,
-            micron_label=micron_label,
-            is_printed=is_printed,
-            print_details=print_details,
-            buyer_name=buyer_name,
-            gusset_inches=gusset if item_type == "bag" else None,
-            flap_inches=flap if item_type == "bag" else None,
-            brand_name=brand_name if item_type == "bag" else None,
-            handle_type=handle_type if item_type == "bag" else None,
-            gusset_type=gusset_type if item_type == "roll" else None,
-            gusset_length_inches=gusset_length_inches if item_type == "roll" else None,
-            color=color if item_type == "roll" else None,
-        )
-        db.session.add(item)
-        db.session.flush()
-
-    stock = Stock(
-        item_id=item.id,
-        zone_code=audit.zone_code,
-        quantity_pieces=1,
-        quantity_kg=weight,
-        date_received=datetime.utcnow().date(),
-    )
-    db.session.add(stock)
-    db.session.flush()
-
-    transaction = Transaction(
-        transaction_type=AUDIT_ADD,
-        item_type=item_type,
-        material=material,
-        width_inches=width,
-        length_inches=length,
-        micron_label=micron_label,
-        is_printed=is_printed,
-        buyer_name=buyer_name,
-        zone_code=audit.zone_code,
-        quantity_pieces=1,
-        quantity_kg=weight,
-        user_id=owner_id,
-        notes=f"Zone Audit #{audit.id} - {audit.zone_code} - added during audit",
-        gusset_inches=gusset if item_type == "bag" else None,
-        flap_inches=flap if item_type == "bag" else None,
-        brand_name=brand_name if item_type == "bag" else None,
-        handle_type=handle_type if item_type == "bag" else None,
-        gusset_type=gusset_type if item_type == "roll" else None,
-        gusset_length_inches=gusset_length_inches if item_type == "roll" else None,
-        color=color if item_type == "roll" else None,
-    )
-    db.session.add(transaction)
-
-    entry = ZoneAuditEntry(
-        audit_id=audit.id,
-        stock_id=stock.id,
-        item_name=item.display_name,
-        quantity_kg=weight,
-        date_received=stock.date_received,
-        zone_code=audit.zone_code,
-        checked=True,
-        result=ADDED,
-    )
-    db.session.add(entry)
-
-    audit.added_count = (audit.added_count or 0) + 1
-    audit.added_kg = (audit.added_kg or 0) + weight
-
-    db.session.commit()
-    return entry, stock
-
 
 def review_data(audit_id):
     """Return review information for an open audit.
@@ -305,7 +144,9 @@ def review_data(audit_id):
 
     entries = (
         ZoneAuditEntry.query.filter_by(audit_id=audit.id)
-        .order_by(ZoneAuditEntry.id.asc())
+        .outerjoin(Stock, ZoneAuditEntry.stock_id == Stock.id)
+        .outerjoin(Item, Stock.item_id == Item.id)
+        .order_by(Item.width_inches.asc().nullslast(), ZoneAuditEntry.item_name.asc())
         .all()
     )
 
