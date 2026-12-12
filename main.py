@@ -347,9 +347,14 @@ def create_app(test_config=None):
 
     # Create tables
     with app.app_context():
-        db.create_all()
-        # Note: Default users are NOT created automatically.
-        # Run 'flask create-admin' or use the settings page to create the initial admin user.
+        from sqlalchemy import inspect as sa_inspect
+
+        if app.config.get("TESTING") or not sa_inspect(db.engine).has_table(
+            "users"
+        ):
+            db.create_all()
+            # Note: Default users are NOT created automatically.
+            # Run 'flask create-admin' or use the settings page to create the initial admin user.
 
     return app
 
