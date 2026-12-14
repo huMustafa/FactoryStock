@@ -293,3 +293,57 @@ def test_stock_in_audit_creates_checked_entry(client, owner, zones, login):
         assert entry is not None
         assert entry.checked is True
         assert entry.result == "VERIFIED"
+
+
+def test_direct_usage_valid(client, store_keeper, stock_factory, login):
+    login(store_keeper.username, "StorePass123!")
+    resp = client.post(
+        "/stock/direct-usage",
+        data={
+            "type": "roll",
+            "material": "PE",
+            "width": "40",
+            "length": "",
+            "micron": "40/80",
+            "weight": "20.0",
+            "printed": "off",
+            "given_to": "Mr. Ahmed",
+        },
+        follow_redirects=False,
+    )
+    assert resp.status_code == 302
+
+    with client.application.app_context():
+        from models import Transaction
+
+        txs = Transaction.query.filter_by(transaction_type="DIRECT_USAGE").all()
+        assert len(txs) == 1
+        assert txs[0].quantity_pieces == 1
+        assert txs[0].quantity_kg == 20.0
+        assert txs[0].given_to == "Mr. Ahmed"
+
+
+def test_direct_usage_invalid_micron(client, store_keeper, stock_factory, login):
+    login(store_keeper.username, "StorePass123!")
+    resp = client.post(
+        "/stock/direct-usage",
+        data={
+            "type": "roll",
+            "material": "PE",
+            "width": "40",
+            "length": "",
+            "micron": "40/90",
+            "weight": "20.0",
+            "printed": "off",
+            "given_to": "Mr. Ahmed",
+        },
+        follow_redirects=True,
+    )
+    assert resp.status_code == 200
+    assert b"Second value must be exactly double" in resp.data
+
+    with client.application.app_context():
+        from models import Transaction
+
+        txs = Transaction.query.filter_by(transaction_type="DIRECT_USAGE").all()
+        assert len(txs) == 0

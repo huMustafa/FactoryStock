@@ -430,7 +430,6 @@ def direct_usage():
         return redirect(url_for("stock.stock_directory"))
 
     if request.method == "POST":
-        is_audit_context = request.form.get("audit") == "1" or is_audit_context
         # Get and validate form data
         material = sanitize_input(request.form.get("material", ""), 20)
         item_type = sanitize_input(request.form.get("type", ""), 20)
@@ -473,32 +472,32 @@ def direct_usage():
         # Validate required fields
         if not all([material, item_type, micron_label, weight is not None, given_to]):
             flash("All required fields must be filled", "error")
-            return render_template("direct_usage.html")
+            return render_template("direct_usage.html", materials=MATERIALS, item_types=ITEM_TYPES)
 
         if item_type not in ["roll", "sheet"]:
             flash("Direct usage only applies to rolls and sheets", "error")
-            return render_template("direct_usage.html")
+            return render_template("direct_usage.html", materials=MATERIALS, item_types=ITEM_TYPES)
 
         if material not in ["PE", "HDPE", "PP", "PE - Recycle", "HDPE - Recycle"]:
             flash("Invalid material", "error")
-            return render_template("direct_usage.html")
+            return render_template("direct_usage.html", materials=MATERIALS, item_types=ITEM_TYPES)
 
         # Validate dimensions based on item type
         if item_type in ["roll", "sheet"] and width <= 0:
             flash("Width is required for rolls and sheets", "error")
-            return render_template("direct_usage.html")
+            return render_template("direct_usage.html", materials=MATERIALS, item_types=ITEM_TYPES)
 
         # Validate micron format
         micron_error = validate_micron(micron_label, item_type)
         if micron_error:
             flash(micron_error, "error")
-            return render_template("direct_usage.html")
+            return render_template("direct_usage.html", materials=MATERIALS, item_types=ITEM_TYPES)
 
         # Validate width and weight constraints
         constraint_error = validate_stock_in_constraints(item_type, width, weight)
         if constraint_error:
             flash(constraint_error, "error")
-            return render_template("direct_usage.html")
+            return render_template("direct_usage.html", materials=MATERIALS, item_types=ITEM_TYPES)
 
         # Log transaction as DIRECT_USAGE (does NOT create Stock record)
         transaction = Transaction(
